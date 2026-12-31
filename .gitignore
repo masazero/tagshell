@@ -1,0 +1,14 @@
+/target
+**/*.rs.bk
+*.pdb
+*.msix
+*.cer
+*.pfx
+*.exe
+*.dll
+*.msi
+packaging/out/
+packaging/staging/
+.vscode/
+.idea/
+*.log
