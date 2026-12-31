@@ -51,7 +51,8 @@ const WM_TRAY_ICON: u32 = WM_APP + 42;
 const TIMER_POLL_ID: usize = 1;
 const IDM_TRAY_SETTINGS: u32 = 4001;
 const IDM_TRAY_TOGGLE: u32 = 4002;
-const IDM_TRAY_EXIT: u32 = 4003;
+const IDM_TRAY_UPDATE: u32 = 4003;
+const IDM_TRAY_EXIT: u32 = 4004;
 
 struct HoverState {
     uia: Option<IUIAutomation>,
@@ -171,6 +172,7 @@ pub fn run_hover_daemon() {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
 
         let _ = SetTimer(hwnd, TIMER_POLL_ID, 120, None);
+        crate::updater_ui::maybe_auto_check_updates_async();
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
@@ -558,9 +560,11 @@ unsafe fn show_tray_menu(hwnd: HWND, paused: bool) {
     } else {
         "ホバープレビューを一時停止"
     });
+    let s_upd = to_wide("アップデートを確認...");
     let s3 = to_wide("ホバープレビューを終了");
     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_SETTINGS as usize, PCWSTR(s1.as_ptr()));
     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_TOGGLE as usize, PCWSTR(s2.as_ptr()));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_UPDATE as usize, PCWSTR(s_upd.as_ptr()));
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(hmenu, MF_STRING, IDM_TRAY_EXIT as usize, PCWSTR(s3.as_ptr()));
 
@@ -618,6 +622,14 @@ unsafe extern "system" fn hover_wnd_proc(
                             hide_popup(hwnd, &mut *ptr);
                         }
                     }
+                }
+                IDM_TRAY_UPDATE => {
+                    std::thread::spawn(|| {
+                        let _ = crate::updater_ui::check_for_updates_interactive(
+                            HWND::default(),
+                            false,
+                        );
+                    });
                 }
                 IDM_TRAY_EXIT => {
                     let _ = DestroyWindow(hwnd);

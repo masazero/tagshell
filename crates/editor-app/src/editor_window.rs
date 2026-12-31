@@ -158,15 +158,16 @@ pub fn run_editor(paths: Vec<PathBuf>) {
         };
         let _ = RegisterClassExW(&wc);
 
+        let ver = env!("CARGO_PKG_VERSION");
         let win_title = if loaded.len() == 1 {
             let name = loaded[0]
                 .0
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            format!("TagShell v0.2 — {name}")
+            format!("TagShell v{ver} — {name}")
         } else {
-            format!("TagShell v0.2 — 一括タグ編集 ({}件)", loaded.len())
+            format!("TagShell v{ver} — 一括タグ編集 ({}件)", loaded.len())
         };
         let title_w = to_wide(&win_title);
 

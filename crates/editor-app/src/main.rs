@@ -7,11 +7,14 @@ mod hover_popup;
 #[cfg(windows)]
 mod settings_window;
 #[cfg(windows)]
+mod updater_ui;
+#[cfg(windows)]
 mod win32_ui;
 
 #[cfg(windows)]
 fn main() {
     use std::path::PathBuf;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Controls::{
         InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_WIN95_CLASSES,
@@ -31,12 +34,14 @@ fn main() {
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut open_settings = false;
     let mut run_hover = false;
+    let mut check_update = false;
     let mut i = 0usize;
 
     while i < args.len() {
         match args[i].as_str() {
             "--settings" => open_settings = true,
             "--hover-daemon" => run_hover = true,
+            "--check-update" => check_update = true,
             "--register" => {
                 let code = match win32_ui::invoke_shell_ext_registration(true) {
                     Ok(()) => 0,
@@ -77,7 +82,9 @@ fn main() {
         i += 1;
     }
 
-    if run_hover {
+    if check_update {
+        let _ = updater_ui::check_for_updates_interactive(HWND::default(), false);
+    } else if run_hover {
         hover_popup::run_hover_daemon();
     } else if open_settings || paths.is_empty() {
         settings_window::run_settings();

@@ -1,12 +1,15 @@
-# TagShell v0.2.0
+# TagShell v0.3.0
 
 **Windows 11 完全対応のネイティブメディアタグエディタ＆エクスプローラシェル拡張**  
 往年の名作 `mp3infp` の「爆速・軽量・右クリックやプロパティ画面から即完結」の体験を、Rust と Pure Win32 ネイティブ実装で Windows 11 向けにゼロから再設計しました。
 
 ---
 
-## 主な特徴（v0.2.0）
+## 主な特徴（v0.3.0）
 
+- **内蔵アップデート確認 ＆ ワンクリック更新** (`WinHTTP` 依存ゼロ実装)
+  - 設定画面・タスクトレイ・スタートメニュー（`--check-update`）から GitHub Releases の最新版を即時確認
+  - 新版があればリリースノートを表示し、インストーラ（`TagShell-Setup-*.exe`）を自動ダウンロードして安全に上書き更新（1日1回の自動確認 ON/OFF 切替可）
 - **Windows 11 プロパティ画面「TagShell」タブ** (`IShellPropSheetExt`)
   - HiDPI（Per-Monitor V2）＆ ダークモード/ライトモード自動追従
   - カバーアートのプレビュー・変更・削除、メディア＆タグバージョン詳細表示
@@ -51,9 +54,9 @@
 
 ## インストール方法（Windows 11）
 
-GitHub Actions の Artifacts（または Releases）から以下をダウンロードします：
+[Releases](https://github.com/masazero/tagshell/releases) から最新版の以下をダウンロードします：
 
-- **インストーラ版**: `TagShell-Setup-v0.2.0-x64.exe` を実行
+- **インストーラ版**: `TagShell-Setup-v0.3.0-x64.exe` を実行
 - **ポータブル版**: `TagShell-x64.zip`（または `TagShell-arm64.zip`）を展開し、PowerShell で `.\install.ps1` を実行
 
 アンインストールは「アプリと機能」または `.\uninstall.ps1` で綺麗に解除できます。
