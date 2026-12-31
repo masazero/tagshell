@@ -93,6 +93,63 @@ impl MediaFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TagKind {
+    Id3v1,
+    Id3v2,
+    Ape,
+    VorbisComments,
+    Mp4Ilst,
+    RiffInfo,
+    Asf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TagVersionDetail {
+    pub kind: TagKind,
+    pub version_label: String,
+    pub encoding_hint: Option<String>,
+}
+
+impl TagVersionDetail {
+    pub fn display_text(&self) -> String {
+        match &self.encoding_hint {
+            Some(enc) if !enc.is_empty() => format!("{} ({enc})", self.version_label),
+            _ => self.version_label.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Id3v2WriteVersion {
+    /// ID3v2.3 with UTF-16 encoding — highest compatibility with Windows Explorer, DAPs, car stereos.
+    #[default]
+    V23Utf16,
+    /// ID3v2.4 with UTF-8 encoding — modern standard, compact and native UTF-8.
+    V24Utf8,
+    /// Preserve whichever ID3v2 version is already present in the file (defaults to v2.3 if absent).
+    Preserve,
+}
+
+impl Id3v2WriteVersion {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::V23Utf16 => "ID3v2.3 (UTF-16・Windows/機器互換重視・推奨)",
+            Self::V24Utf8 => "ID3v2.4 (UTF-8・最新規格)",
+            Self::Preserve => "既存バージョンを維持 (新規時は v2.3)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WavInfoEncoding {
+    #[default]
+    Utf8,
+    ShiftJis,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagFields {
     pub title: Option<String>,
@@ -109,8 +166,23 @@ pub struct TagFields {
     pub composer: Option<String>,
     pub copyright: Option<String>,
     pub encoder: Option<String>,
-    /// Detected tag containers (e.g. ["ID3v2.3", "ID3v1"], ["Vorbis Comments"]).
+
+    // Extended fields (v0.2.0)
+    pub title_sort: Option<String>,
+    pub artist_sort: Option<String>,
+    pub album_sort: Option<String>,
+    pub bpm: Option<String>,
+    pub replay_gain: Option<String>,
+    pub lyrics: Option<String>,
+
+    /// Arbitrary custom tags (`TXXX`, Vorbis Comments, MP4 custom atoms) as `(Key, Value)`.
+    pub custom_tags: Vec<(String, String)>,
+
+    /// Short human-readable tag container labels (e.g. ["ID3v2.3 (UTF-16)", "ID3v1.1"]).
     pub tag_types: Vec<String>,
+
+    /// Structured tag container & version metadata.
+    pub tag_details: Vec<TagVersionDetail>,
 }
 
 impl TagFields {
@@ -127,6 +199,46 @@ impl TagFields {
             (Some(d), Some(tot)) if tot > 0 => format!("{d}/{tot}"),
             (Some(d), _) => d.to_string(),
             _ => String::new(),
+        }
+    }
+
+    pub fn format_custom_tags_text(&self) -> String {
+        self.custom_tags
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    }
+
+    pub fn parse_custom_tags_text(text: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = trimmed.split_once('=') {
+                let key = k.trim().to_string();
+                let val = v.trim().to_string();
+                if !key.is_empty() {
+                    out.push((key, val));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn tag_versions_summary(&self) -> String {
+        if !self.tag_details.is_empty() {
+            self.tag_details
+                .iter()
+                .map(TagVersionDetail::display_text)
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else if !self.tag_types.is_empty() {
+            self.tag_types.join(", ")
+        } else {
+            "タグなし".to_string()
         }
     }
 
@@ -255,7 +367,7 @@ impl MediaMetadata {
             .unwrap_or(0)
     }
 
-    /// Concise multi-line tooltip / InfoTip string (similar to classic mp3infp).
+    /// Concise multi-line tooltip / InfoTip string (classic mp3infp spirit, Windows 11 upgraded).
     pub fn format_infotip(&self) -> String {
         let mut lines = Vec::new();
         if let Some(ref t) = self.tags.title {
@@ -270,7 +382,28 @@ impl MediaMetadata {
         }
         if let Some(ref al) = self.tags.album {
             if !al.is_empty() {
-                lines.push(format!("アルバム: {al}"));
+                let mut line = format!("アルバム: {al}");
+                if let Some(ref y) = self.tags.year {
+                    if !y.is_empty() {
+                        line.push_str(&format!(" ({y})"));
+                    }
+                }
+                lines.push(line);
+            }
+        }
+        let trk = self.tags.track_display();
+        if !trk.is_empty() || self.tags.genre.is_some() {
+            let mut parts = Vec::new();
+            if !trk.is_empty() {
+                parts.push(format!("トラック: {trk}"));
+            }
+            if let Some(ref g) = self.tags.genre {
+                if !g.is_empty() {
+                    parts.push(format!("ジャンル: {g}"));
+                }
+            }
+            if !parts.is_empty() {
+                lines.push(parts.join(" / "));
             }
         }
         if let Some(ref v) = self.video {
@@ -297,7 +430,7 @@ impl MediaMetadata {
                 parts.push(format!("{sr} Hz"));
             }
             if let Some(bd) = a.bit_depth {
-                parts.push(format!("{bd} bit"));
+                parts.push(format!("{bd}-bit"));
             }
             if a.channels.is_some() {
                 parts.push(a.format_channels());
@@ -310,8 +443,9 @@ impl MediaMetadata {
         if dur > 0 {
             lines.push(format!("長さ: {}", format_duration_ms(dur)));
         }
-        if !self.tags.tag_types.is_empty() {
-            lines.push(format!("タグ: {}", self.tags.tag_types.join(", ")));
+        lines.push(format!("タグ: {}", self.tags.tag_versions_summary()));
+        if let Some(ref art) = self.cover_art {
+            lines.push(format!("ジャケット: {}", art.summary()));
         }
         lines.join("\r\n")
     }
@@ -320,8 +454,13 @@ impl MediaMetadata {
     pub fn format_technical_info(&self) -> String {
         let mut lines = Vec::new();
         lines.push(format!("形式: {}", self.format.display_name()));
+        lines.push(format!("タグ: {}", self.tags.tag_versions_summary()));
         if self.file_size > 0 {
-            lines.push(format!("サイズ: {:.2} MB ({} bytes)", self.file_size as f64 / (1024.0 * 1024.0), self.file_size));
+            lines.push(format!(
+                "サイズ: {:.2} MB ({} bytes)",
+                self.file_size as f64 / (1024.0 * 1024.0),
+                self.file_size
+            ));
         }
         let dur = self.duration_ms();
         if dur > 0 {
@@ -351,9 +490,6 @@ impl MediaMetadata {
             }
             details.push(a.format_channels());
             lines.push(format!("音声: {}", details.join(" / ")));
-        }
-        if !self.tags.tag_types.is_empty() {
-            lines.push(format!("タグ種別: {}", self.tags.tag_types.join(", ")));
         }
         if let Some(ref art) = self.cover_art {
             lines.push(format!("カバーアート: {}", art.summary()));
@@ -387,6 +523,16 @@ pub struct TagPatch {
     pub comment: Option<Option<String>>,
     pub composer: Option<Option<String>>,
     pub copyright: Option<Option<String>>,
+
+    // Extended fields (v0.2.0)
+    pub title_sort: Option<Option<String>>,
+    pub artist_sort: Option<Option<String>>,
+    pub album_sort: Option<Option<String>>,
+    pub bpm: Option<Option<String>>,
+    pub replay_gain: Option<Option<String>>,
+    pub lyrics: Option<Option<String>>,
+    pub custom_tags: Option<Vec<(String, String)>>,
+
     pub cover_art: CoverArtPatch,
 }
 
@@ -412,6 +558,13 @@ impl TagPatch {
             comment: norm(&tags.comment),
             composer: norm(&tags.composer),
             copyright: norm(&tags.copyright),
+            title_sort: norm(&tags.title_sort),
+            artist_sort: norm(&tags.artist_sort),
+            album_sort: norm(&tags.album_sort),
+            bpm: norm(&tags.bpm),
+            replay_gain: norm(&tags.replay_gain),
+            lyrics: norm(&tags.lyrics),
+            custom_tags: None,
             cover_art,
         }
     }
@@ -430,6 +583,13 @@ impl TagPatch {
             && self.comment.is_none()
             && self.composer.is_none()
             && self.copyright.is_none()
+            && self.title_sort.is_none()
+            && self.artist_sort.is_none()
+            && self.album_sort.is_none()
+            && self.bpm.is_none()
+            && self.replay_gain.is_none()
+            && self.lyrics.is_none()
+            && self.custom_tags.is_none()
             && matches!(self.cover_art, CoverArtPatch::Keep)
     }
 }
@@ -440,6 +600,10 @@ pub struct WriteOptions {
     pub preserve_timestamps: bool,
     /// For MP3 files, also mirror basic fields into ID3v1 if ID3v1 already exists.
     pub sync_id3v1: bool,
+    /// Target ID3v2 version & text encoding for MP3 writes.
+    pub id3v2_version: Id3v2WriteVersion,
+    /// Text encoding for WAV RIFF INFO chunks.
+    pub wav_info_encoding: WavInfoEncoding,
 }
 
 impl Default for WriteOptions {
@@ -447,6 +611,8 @@ impl Default for WriteOptions {
         Self {
             preserve_timestamps: true,
             sync_id3v1: true,
+            id3v2_version: Id3v2WriteVersion::V23Utf16,
+            wav_info_encoding: WavInfoEncoding::Utf8,
         }
     }
 }
@@ -481,25 +647,21 @@ pub fn detect_image_mime(data: &[u8]) -> Option<&'static str> {
 
 /// Lightweight, zero-dependency image dimension parser for PNG / JPEG / GIF / BMP / WebP.
 pub fn detect_image_dimensions(data: &[u8]) -> (Option<u32>, Option<u32>) {
-    // PNG: IHDR chunk at offset 16..24
     if data.len() >= 24 && &data[0..8] == b"\x89PNG\r\n\x1a\n" && &data[12..16] == b"IHDR" {
         let w = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
         let h = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
         return (Some(w), Some(h));
     }
-    // GIF
     if data.len() >= 10 && (&data[0..6] == b"GIF87a" || &data[0..6] == b"GIF89a") {
         let w = u16::from_le_bytes([data[6], data[7]]) as u32;
         let h = u16::from_le_bytes([data[8], data[9]]) as u32;
         return (Some(w), Some(h));
     }
-    // BMP
     if data.len() >= 26 && &data[0..2] == b"BM" {
         let w = i32::from_le_bytes([data[18], data[19], data[20], data[21]]).unsigned_abs();
         let h = i32::from_le_bytes([data[22], data[23], data[24], data[25]]).unsigned_abs();
         return (Some(w), Some(h));
     }
-    // JPEG: scan SOF0/SOF1/SOF2 markers
     if data.len() >= 4 && data[0] == 0xFF && data[1] == 0xD8 {
         let mut i = 2usize;
         while i + 4 < data.len() {
@@ -515,7 +677,6 @@ pub fn detect_image_dimensions(data: &[u8]) -> (Option<u32>, Option<u32>) {
             }
             let marker = data[i];
             i += 1;
-            // Standalone markers without length
             if marker == 0xD8 || marker == 0xD9 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
                 continue;
             }

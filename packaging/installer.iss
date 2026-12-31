@@ -1,6 +1,6 @@
-; TagShell Inno Setup Installer Script (Windows 11 x64)
+; TagShell Inno Setup Installer Script (Windows 11 x64) — v0.2.0
 #define MyAppName "TagShell"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "TagShell"
 #define MyAppURL "https://github.com/masazero/tagshell"
 #define MyAppExeName "tagshell.exe"
@@ -15,8 +15,10 @@ DefaultDirName={localappdata}\TagShell
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+SetupIconFile=..\crates\editor-app\assets\tagshell.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
 OutputDir=out
-OutputBaseFilename=TagShell-Setup-x64
+OutputBaseFilename=TagShell-Setup-v{#MyAppVersion}-x64
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -38,11 +40,13 @@ Source: "uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\TagShell 設定"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"
+Name: "{group}\TagShell ホバープレビューを起動"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--hover-daemon"
 Name: "{group}\TagShell をアンインストール"; Filename: "{uninstallexe}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--register"; StatusMsg: "COM シェル拡張を登録しています..."; Flags: runhidden waituntilterminated
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""try {{ if (Test-Path '{app}\TagShellDev.cer') {{ Import-Certificate -FilePath '{app}\TagShellDev.cer' -CertStoreLocation 'Cert:\CurrentUser\TrustedPeople' | Out-Null }}; Add-AppxPackage -Path '{app}\TagShellSparse.msix' -ExternalLocation '{app}' }} catch {{ }}"""; StatusMsg: "Windows 11 新右クリックメニューを登録しています..."; Flags: runhidden waituntilterminated
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--hover-daemon"; Description: "ジャケット付きホバープレビュー常駐を起動する"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"; Description: "TagShell 設定画面を開く"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

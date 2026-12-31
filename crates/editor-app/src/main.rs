@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod editor_window;
 #[cfg(windows)]
+mod hover_popup;
+#[cfg(windows)]
 mod settings_window;
 #[cfg(windows)]
 mod win32_ui;
@@ -12,14 +14,15 @@ fn main() {
     use std::path::PathBuf;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Controls::{
-        InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
+        InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_WIN95_CLASSES,
+        INITCOMMONCONTROLSEX,
     };
 
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let icc = INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES,
+            dwICC: ICC_WIN95_CLASSES | ICC_STANDARD_CLASSES | ICC_TAB_CLASSES,
         };
         let _ = InitCommonControlsEx(&icc);
     }
@@ -27,11 +30,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut open_settings = false;
+    let mut run_hover = false;
     let mut i = 0usize;
 
     while i < args.len() {
         match args[i].as_str() {
             "--settings" => open_settings = true,
+            "--hover-daemon" => run_hover = true,
             "--register" => {
                 let code = match win32_ui::invoke_shell_ext_registration(true) {
                     Ok(()) => 0,
@@ -72,7 +77,9 @@ fn main() {
         i += 1;
     }
 
-    if open_settings || paths.is_empty() {
+    if run_hover {
+        hover_popup::run_hover_daemon();
+    } else if open_settings || paths.is_empty() {
         settings_window::run_settings();
     } else {
         editor_window::run_editor(paths);

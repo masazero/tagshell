@@ -11,6 +11,8 @@ pub mod clsid;
 #[cfg(windows)]
 pub mod context_menu;
 #[cfg(windows)]
+pub mod infotip;
+#[cfg(windows)]
 pub mod prop_handler;
 #[cfg(windows)]
 pub mod prop_sheet;
@@ -29,6 +31,7 @@ pub mod wic;
 mod com_entry {
     use crate::clsid::*;
     use crate::context_menu::TagShellExplorerCommand;
+    use crate::infotip::TagShellInfoTip;
     use crate::prop_handler::TagShellPropertyHandler;
     use crate::prop_sheet::TagShellPropSheet;
     use crate::thumbnail::TagShellThumbnailProvider;
@@ -71,6 +74,7 @@ mod com_entry {
         ExplorerCommand,
         PropHandler,
         ThumbnailProvider,
+        InfoTip,
     }
 
     #[implement(IClassFactory)]
@@ -101,6 +105,7 @@ mod com_entry {
                     HandlerKind::ExplorerCommand => TagShellExplorerCommand::new().into(),
                     HandlerKind::PropHandler => TagShellPropertyHandler::new().into(),
                     HandlerKind::ThumbnailProvider => TagShellThumbnailProvider::new().into(),
+                    HandlerKind::InfoTip => TagShellInfoTip::new().into(),
                 };
                 unsafe { unk.query(riid, ppvobject).ok() }
             }));
@@ -157,6 +162,8 @@ mod com_entry {
                 HandlerKind::PropHandler
             } else if clsid == CLSID_THUMBNAIL_PROVIDER {
                 HandlerKind::ThumbnailProvider
+            } else if clsid == CLSID_INFOTIP_HANDLER {
+                HandlerKind::InfoTip
             } else {
                 return CLASS_E_CLASSNOTAVAILABLE;
             };

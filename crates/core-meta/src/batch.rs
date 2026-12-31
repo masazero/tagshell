@@ -53,6 +53,16 @@ pub struct BatchTagView {
     pub comment: BatchField,
     pub composer: BatchField,
     pub copyright: BatchField,
+
+    // Extended fields (v0.2.0)
+    pub title_sort: BatchField,
+    pub artist_sort: BatchField,
+    pub album_sort: BatchField,
+    pub bpm: BatchField,
+    pub replay_gain: BatchField,
+    pub lyrics: BatchField,
+    pub custom_tags: BatchField,
+
     pub shared_cover_art: Option<CoverArt>,
     pub cover_art_mixed: bool,
 }
@@ -79,6 +89,17 @@ impl BatchTagView {
         let comment = BatchField::merge(items.iter().map(|m| m.tags.comment.clone()));
         let composer = BatchField::merge(items.iter().map(|m| m.tags.composer.clone()));
         let copyright = BatchField::merge(items.iter().map(|m| m.tags.copyright.clone()));
+
+        let title_sort = BatchField::merge(items.iter().map(|m| m.tags.title_sort.clone()));
+        let artist_sort = BatchField::merge(items.iter().map(|m| m.tags.artist_sort.clone()));
+        let album_sort = BatchField::merge(items.iter().map(|m| m.tags.album_sort.clone()));
+        let bpm = BatchField::merge(items.iter().map(|m| m.tags.bpm.clone()));
+        let replay_gain = BatchField::merge(items.iter().map(|m| m.tags.replay_gain.clone()));
+        let lyrics = BatchField::merge(items.iter().map(|m| m.tags.lyrics.clone()));
+        let custom_tags = BatchField::merge(items.iter().map(|m| {
+            let s = m.tags.format_custom_tags_text();
+            if s.is_empty() { None } else { Some(s) }
+        }));
 
         let first_art = items.first().and_then(|m| m.cover_art.as_ref());
         let cover_art_mixed = items.iter().skip(1).any(|m| {
@@ -108,6 +129,13 @@ impl BatchTagView {
             comment,
             composer,
             copyright,
+            title_sort,
+            artist_sort,
+            album_sort,
+            bpm,
+            replay_gain,
+            lyrics,
+            custom_tags,
             shared_cover_art,
             cover_art_mixed,
         }

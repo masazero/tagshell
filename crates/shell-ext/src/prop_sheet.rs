@@ -226,7 +226,7 @@ impl IShellPropSheetExt_Impl for TagShellPropSheet_Impl {
 
             let meta = core_meta::read_metadata(&path).ok();
             let theme = ThemeColors::current(&cfg);
-            let dlg_template = build_dialog_template(260, 265);
+            let dlg_template = build_dialog_template(276, 290);
             let title_wide: Vec<u16> = "TagShell".encode_utf16().chain(Some(0)).collect();
 
             let state = Box::new(PageState {
@@ -559,9 +559,10 @@ unsafe fn init_controls(hwnd: HWND, state: &mut PageState) {
     );
     y += s(60);
 
-    // Right column: Cover Art preview + buttons + technical info
+    // Right column: Cover Art preview + buttons + technical info (strictly above bottom bar)
     let rx = s(298);
-    let rw = s(144);
+    let rw = s(152);
+    let art_h = s(136);
     let pic_cls = to_wide("STATIC");
     let _pic = CreateWindowExW(
         WINDOW_EX_STYLE(0),
@@ -571,14 +572,14 @@ unsafe fn init_controls(hwnd: HWND, state: &mut PageState) {
         rx,
         s(10),
         rw,
-        rw,
+        art_h,
         hwnd,
         HMENU(IDC_COVER_PREVIEW as isize as *mut c_void),
         crate::dll_hinstance(),
         None,
     );
 
-    let btn_y = s(160);
+    let btn_y = s(152);
     let half_w = (rw - s(4)) / 2;
     let b_chg = create_button(hwnd, IDC_BTN_ART_CHANGE, "画像変更", rx, btn_y, half_w, s(24), state.font);
     let b_del = create_button(hwnd, IDC_BTN_ART_REMOVE, "削除", rx + half_w + s(4), btn_y, half_w, s(24), state.font);
@@ -587,13 +588,18 @@ unsafe fn init_controls(hwnd: HWND, state: &mut PageState) {
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(b_del, false);
     }
 
-    create_label(hwnd, "メディア詳細", rx, s(190), rw, s(18), state.font);
+    let tech_lbl_y = s(182);
+    let tech_box_y = s(200);
+    let bottom_y = y + s(8);
+    let tech_box_h = (bottom_y - tech_box_y - s(10)).max(s(72));
+
+    create_label(hwnd, "メディア・タグ詳細", rx, tech_lbl_y, rw, s(18), state.font);
     let tech_text = state
         .meta
         .as_ref()
         .map(|m| m.format_technical_info())
         .unwrap_or_else(|| "メタデータを読み込めませんでした。".to_string());
-    create_edit(hwnd, IDC_TECH_INFO, &tech_text, rx, s(210), rw, s(112), true, true, state.font);
+    create_edit(hwnd, IDC_TECH_INFO, &tech_text, rx, tech_box_y, rw, tech_box_h, true, true, state.font);
 
     // Bottom row: Preserve Timestamps checkbox + Open in TagShell Editor button
     let chk_cls = to_wide("BUTTON");
@@ -604,7 +610,7 @@ unsafe fn init_controls(hwnd: HWND, state: &mut PageState) {
         PCWSTR(chk_txt.as_ptr()),
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
         lbl_x,
-        y + s(4),
+        bottom_y + s(2),
         s(240),
         s(22),
         hwnd,
@@ -627,7 +633,7 @@ unsafe fn init_controls(hwnd: HWND, state: &mut PageState) {
         IDC_BTN_OPEN_EDITOR,
         "詳細エディタで開く",
         rx,
-        y + s(2),
+        bottom_y,
         rw,
         s(26),
         state.font,
@@ -658,29 +664,31 @@ unsafe fn apply_changes(hwnd: HWND, state: &mut PageState) {
         return;
     }
 
-    let opt_str = |id: i32| -> Option<String> {
+    let opt_str = |id: i32| -> Option<Option<String>> {
         let s = get_edit_text(hwnd, id);
-        if s.is_empty() { None } else { Some(s) }
+        if s.is_empty() { Some(None) } else { Some(Some(s)) }
     };
     let (track, track_total) = TagFields::parse_number_pair(&get_edit_text(hwnd, IDC_TRACK));
     let (disc, disc_total) = TagFields::parse_number_pair(&get_edit_text(hwnd, IDC_DISC));
 
-    let tags = TagFields {
+    // Only patch basic fields shown on this sheet so extended fields (lyrics, sort keys, custom tags)
+    // are never clobbered when editing from Explorer Properties.
+    let patch = TagPatch {
         title: opt_str(IDC_TITLE),
         artist: opt_str(IDC_ARTIST),
         album: opt_str(IDC_ALBUM),
         album_artist: opt_str(IDC_ALBUM_ARTIST),
         year: opt_str(IDC_YEAR),
-        track,
-        track_total,
-        disc,
-        disc_total,
+        track: Some(track),
+        track_total: Some(track_total),
+        disc: Some(disc),
+        disc_total: Some(disc_total),
         genre: opt_str(IDC_GENRE),
         comment: opt_str(IDC_COMMENT),
         composer: opt_str(IDC_COMPOSER),
         copyright: opt_str(IDC_COPYRIGHT),
-        encoder: meta.tags.encoder.clone(),
-        tag_types: meta.tags.tag_types.clone(),
+        cover_art: state.cover_patch.clone(),
+        ..Default::default()
     };
 
     let preserve_ts = GetDlgItem(hwnd, IDC_CHK_PRESERVE_TS)
@@ -688,12 +696,9 @@ unsafe fn apply_changes(hwnd: HWND, state: &mut PageState) {
         .unwrap_or(true);
 
     let cfg = AppConfig::load();
-    let opts = WriteOptions {
-        preserve_timestamps: preserve_ts,
-        sync_id3v1: cfg.sync_id3v1,
-    };
+    let mut opts: WriteOptions = cfg.write_options();
+    opts.preserve_timestamps = preserve_ts;
 
-    let patch = TagPatch::from_full_tags(&tags, state.cover_patch.clone());
     match core_meta::write_metadata(&state.path, &patch, &opts) {
         Ok(()) => {
             state.dirty = false;

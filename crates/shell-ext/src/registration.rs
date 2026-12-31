@@ -1,8 +1,8 @@
 //! Safe per-user (`HKCU\Software\Classes`) COM & shell extension registration.
 //!
 //! Honors `AppConfig` extension allow-lists so users can enable/disable Property Sheet,
-//! Property Handler (Explorer columns / InfoTip), and Thumbnail Provider per format without
-//! clobbering Windows 11 inbox handlers.
+//! Rich InfoTip (`IQueryInfo`), Property Handler (Explorer columns / Details pane), and
+//! Thumbnail Provider per format without clobbering Windows 11 inbox handlers.
 
 use crate::clsid::*;
 use core_meta::{AppConfig, MediaFormat};
@@ -15,6 +15,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
 const THUMBNAIL_HANDLER_GUID: &str = "{E357FCCD-A995-4576-B01F-234630154E96}";
+const QUERY_INFO_HANDLER_GUID: &str = "{00021500-0000-0000-C000-000000000046}";
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -105,8 +106,6 @@ fn register_clsid(clsid: &str, friendly_name: &str, dll_path: &str, isolated: bo
     set_reg_sz(HKEY_CURRENT_USER, &inproc, None, dll_path)?;
     set_reg_sz(HKEY_CURRENT_USER, &inproc, Some("ThreadingModel"), "Apartment")?;
     if isolated {
-        // Explicit process isolation so thumbnail & property handlers run in dllhost/prevhost,
-        // never inside explorer.exe itself.
         set_reg_dword(HKEY_CURRENT_USER, &base, "DisableProcessIsolation", 0)?;
     }
     Ok(())
@@ -117,7 +116,6 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
     let dll_path = crate::current_dll_path().ok_or_else(|| Error::from(E_FAIL))?;
     let dll_str = dll_path.to_string_lossy();
 
-    // First clean previous associations so disabled extensions are removed cleanly.
     unregister_associations_only();
 
     // 1. Register COM CLSIDs
@@ -135,6 +133,7 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
         &dll_str,
         true,
     )?;
+    register_clsid(CLSID_INFOTIP_HANDLER_STR, "TagShell InfoTip Handler", &dll_str, false)?;
 
     // 2. Register Property Sheet Tab per enabled extension
     for ext in &config.prop_sheet_extensions {
@@ -145,7 +144,18 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
         set_reg_sz(HKEY_CURRENT_USER, &key, None, CLSID_PROP_SHEET_STR)?;
     }
 
-    // 3. Register Thumbnail Provider per enabled extension
+    // 3. Register Rich Text Tooltip (IQueryInfo) per enabled extension
+    if config.enable_infotip {
+        for ext in &config.infotip_extensions {
+            let dot_ext = format!(".{}", ext.trim_start_matches('.').to_ascii_lowercase());
+            let key = format!(
+                "Software\\Classes\\SystemFileAssociations\\{dot_ext}\\ShellEx\\{QUERY_INFO_HANDLER_GUID}"
+            );
+            set_reg_sz(HKEY_CURRENT_USER, &key, None, CLSID_INFOTIP_HANDLER_STR)?;
+        }
+    }
+
+    // 4. Register Thumbnail Provider per enabled extension
     for ext in &config.thumbnail_extensions {
         let dot_ext = format!(".{}", ext.trim_start_matches('.').to_ascii_lowercase());
         let key = format!(
@@ -154,7 +164,7 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
         set_reg_sz(HKEY_CURRENT_USER, &key, None, CLSID_THUMBNAIL_PROVIDER_STR)?;
     }
 
-    // 4. Register Property Handler per enabled extension (HKLM if elevated, plus HKCU fallback)
+    // 5. Register Property Handler per enabled extension
     for ext in &config.prop_handler_extensions {
         let dot_ext = format!(".{}", ext.trim_start_matches('.').to_ascii_lowercase());
         let ph_key = format!(
@@ -163,14 +173,7 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
         let _ = set_reg_sz(HKEY_LOCAL_MACHINE, &ph_key, None, CLSID_PROP_HANDLER_STR);
         let _ = set_reg_sz(HKEY_CURRENT_USER, &ph_key, None, CLSID_PROP_HANDLER_STR);
 
-        // Configure InfoTip & FullDetails for formats where Windows has no built-in schema
         let sfa_key = format!("Software\\Classes\\SystemFileAssociations\\{dot_ext}");
-        let _ = set_reg_sz(
-            HKEY_CURRENT_USER,
-            &sfa_key,
-            Some("InfoTip"),
-            "prop:System.Title;System.Music.Artist;System.Music.AlbumTitle;System.Media.Duration;System.Audio.EncodingBitrate;System.Video.FrameWidth;System.Video.FrameHeight",
-        );
         let _ = set_reg_sz(
             HKEY_CURRENT_USER,
             &sfa_key,
@@ -179,7 +182,7 @@ pub fn register_server(config: &AppConfig) -> Result<()> {
         );
     }
 
-    // 5. Classic fallback context menu verb (also complements Sparse Package on older shells / Show more options)
+    // 6. Classic fallback context menu verb
     if config.enable_context_menu {
         if let Some(exe_path) = dll_path.parent().map(|d| d.join("tagshell.exe")) {
             let exe_str = exe_path.to_string_lossy();
@@ -216,6 +219,10 @@ fn unregister_associations_only() {
         );
         delete_reg_tree(
             HKEY_CURRENT_USER,
+            &format!("Software\\Classes\\SystemFileAssociations\\{dot_ext}\\ShellEx\\{QUERY_INFO_HANDLER_GUID}"),
+        );
+        delete_reg_tree(
+            HKEY_CURRENT_USER,
             &format!("Software\\Classes\\SystemFileAssociations\\{dot_ext}\\ShellEx\\{THUMBNAIL_HANDLER_GUID}"),
         );
         delete_reg_tree(
@@ -236,6 +243,7 @@ pub fn unregister_server() -> Result<()> {
         CLSID_EXPLORER_COMMAND_STR,
         CLSID_PROP_HANDLER_STR,
         CLSID_THUMBNAIL_PROVIDER_STR,
+        CLSID_INFOTIP_HANDLER_STR,
     ] {
         delete_reg_tree(
             HKEY_CURRENT_USER,

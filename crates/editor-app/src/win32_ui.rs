@@ -1,10 +1,13 @@
 //! Shared Win32 native UI helpers: Windows 11 Dark Mode, rounded corners,
-//! Per-Monitor DPI scaling, WIC cover art decoding, and common control builders.
+//! Per-Monitor DPI scaling, WIC cover art decoding & JPEG optimization,
+//! clipboard image import, and common control builders.
 
-use core_meta::{AppConfig, ThemeMode};
+use core_meta::{AppConfig, CoverArt, ThemeMode};
 use std::ffi::c_void;
-use windows::core::{w, Error, Result, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, COLORREF, E_FAIL, E_OUTOFMEMORY, HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::core::{w, Error, Interface, Result, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    BOOL, COLORREF, E_FAIL, E_OUTOFMEMORY, HGLOBAL, HINSTANCE, HWND, LPARAM, MAX_PATH, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
     DWMWA_WINDOW_CORNER_PREFERENCE, DWM_SYSTEMBACKDROP_TYPE, DWMWCP_ROUND,
@@ -15,12 +18,22 @@ use windows::Win32::Graphics::Gdi::{
     FW_SEMIBOLD, HBITMAP, HDC, HFONT, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
-    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
+    CLSID_WICImagingFactory, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR,
+    GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
+    WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
     WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CLSCTX_INPROC_SERVER, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::{CF_DIB, CF_HDROP};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD,
     REG_VALUE_TYPE,
@@ -31,11 +44,12 @@ use windows::Win32::UI::Controls::Dialogs::{
     OPENFILENAMEW,
 };
 use windows::Win32::UI::Controls::EM_SETREADONLY;
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, GetDlgItem, GetWindowTextLengthW, GetWindowTextW, SendMessageW,
+    CreateWindowExW, GetDlgItem, GetWindowTextLengthW, GetWindowTextW, LoadIconW, SendMessageW,
     BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_READONLY, HMENU, WINDOW_EX_STYLE, WINDOW_STYLE, WM_SETFONT, WS_CHILD,
-    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    ES_MULTILINE, ES_READONLY, HICON, HMENU, ICON_BIG, ICON_SMALL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_SETFONT, WM_SETICON, WS_CHILD, WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +58,8 @@ pub struct UiTheme {
     pub bg: COLORREF,
     pub surface: COLORREF,
     pub text: COLORREF,
+    pub muted: COLORREF,
+    pub border: COLORREF,
 }
 
 impl UiTheme {
@@ -59,6 +75,8 @@ impl UiTheme {
                 bg: COLORREF(0x00202020),
                 surface: COLORREF(0x002B2B2B),
                 text: COLORREF(0x00F3F3F3),
+                muted: COLORREF(0x00B4B4B4),
+                border: COLORREF(0x00454545),
             }
         } else {
             Self {
@@ -66,6 +84,8 @@ impl UiTheme {
                 bg: COLORREF(0x00F3F3F3),
                 surface: COLORREF(0x00FFFFFF),
                 text: COLORREF(0x001A1A1A),
+                muted: COLORREF(0x005C5C5C),
+                border: COLORREF(0x00CCCCCC),
             }
         }
     }
@@ -118,7 +138,6 @@ pub fn apply_win11_window_style(hwnd: HWND, dark: bool) {
             &corner as *const _ as *const _,
             std::mem::size_of_val(&corner) as u32,
         );
-        // Subtle Mica backdrop on Windows 11 22H2+ (gracefully ignored on older builds)
         let backdrop = DWM_SYSTEMBACKDROP_TYPE(2); // DWMSBT_MAINWINDOW (Mica)
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -126,6 +145,19 @@ pub fn apply_win11_window_style(hwnd: HWND, dark: bool) {
             &backdrop as *const _ as *const _,
             std::mem::size_of_val(&backdrop) as u32,
         );
+        // Apply embedded app icon (resource ID 1) if present
+        if let Ok(hicon) = LoadIconW(hinstance(), PCWSTR(1 as *const u16)) {
+            if !hicon.is_invalid() {
+                let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(hicon.0 as isize));
+                let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(hicon.0 as isize));
+            }
+        }
+    }
+}
+
+pub fn load_app_icon() -> HICON {
+    unsafe {
+        LoadIconW(hinstance(), PCWSTR(1 as *const u16)).unwrap_or_default()
     }
 }
 
@@ -399,6 +431,7 @@ pub fn save_file_dialog(hwnd: HWND, filter_nul: &str, default_name: &str) -> Opt
     Some(String::from_utf16_lossy(&buf[..end]))
 }
 
+/// Decode cover art bytes to a 32bpp BGRA HBITMAP for GDI display.
 pub fn decode_cover_hbitmap(image_bytes: &[u8], max_edge: u32) -> Result<HBITMAP> {
     unsafe {
         let factory: IWICImagingFactory =
@@ -463,6 +496,197 @@ pub fn decode_cover_hbitmap(image_bytes: &[u8], max_edge: u32) -> Result<HBITMAP
     }
 }
 
+/// Optimize and downscale cover art to fit within `max_edge x max_edge` as compact JPEG via WIC.
+pub fn optimize_cover_art(art: CoverArt, max_edge: u32, quality: u8) -> CoverArt {
+    let Ok(bytes) = encode_resized_jpeg_wic(&art.data, max_edge, quality) else {
+        return art;
+    };
+    if bytes.is_empty() {
+        return art;
+    }
+    // Keep original if it was already smaller and within dimensions
+    let within_dim = match (art.width, art.height) {
+        (Some(w), Some(h)) => w <= max_edge && h <= max_edge,
+        _ => false,
+    };
+    if within_dim && art.data.len() <= bytes.len() && art.mime_type == "image/jpeg" {
+        return art;
+    }
+    CoverArt::from_bytes(bytes, Some("image/jpeg"))
+}
+
+fn encode_resized_jpeg_wic(image_bytes: &[u8], max_edge: u32, _quality: u8) -> Result<Vec<u8>> {
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let in_stream = factory.CreateStream()?;
+        in_stream.InitializeFromMemory(image_bytes)?;
+        let decoder = factory.CreateDecoderFromStream(
+            &in_stream,
+            std::ptr::null(),
+            WICDecodeMetadataCacheOnDemand,
+        )?;
+        let frame = decoder.GetFrame(0)?;
+        let mut sw = 0u32;
+        let mut sh = 0u32;
+        frame.GetSize(&mut sw, &mut sh)?;
+        if sw == 0 || sh == 0 {
+            return Err(Error::from(E_FAIL));
+        }
+
+        let cap = max_edge.clamp(128, 4096);
+        let (dw, dh) = if sw <= cap && sh <= cap {
+            (sw, sh)
+        } else if sw >= sh {
+            (cap, ((sh as u64 * cap as u64) / sw as u64).max(1) as u32)
+        } else {
+            (((sw as u64 * cap as u64) / sh as u64).max(1) as u32, cap)
+        };
+
+        let scaler = factory.CreateBitmapScaler()?;
+        scaler.Initialize(&frame, dw, dh, WICBitmapInterpolationModeFant)?;
+
+        let conv = factory.CreateFormatConverter()?;
+        conv.Initialize(
+            &scaler,
+            &GUID_WICPixelFormat24bppBGR,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
+
+        let out_stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+        let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+        encoder.Initialize(&out_stream, WICBitmapEncoderNoCache)?;
+
+        let mut enc_frame = None;
+        let mut prop_bag = None;
+        encoder.CreateNewFrame(&mut enc_frame, &mut prop_bag)?;
+        let enc_frame = enc_frame.ok_or_else(|| Error::from(E_FAIL))?;
+        enc_frame.Initialize(prop_bag.as_ref())?;
+        enc_frame.SetSize(dw, dh)?;
+        let mut fmt = GUID_WICPixelFormat24bppBGR;
+        enc_frame.SetPixelFormat(&mut fmt)?;
+        enc_frame.WriteSource(&conv, std::ptr::null())?;
+        enc_frame.Commit()?;
+        encoder.Commit()?;
+
+        let mut stat = STATSTG::default();
+        out_stream.Stat(&mut stat, STATFLAG_NONAME)?;
+        let len = stat.cbSize as usize;
+        if len == 0 || len > core_meta::model::MAX_COVER_ART_BYTES {
+            return Err(Error::from(E_FAIL));
+        }
+        let mut out = vec![0u8; len];
+        let mut new_pos = 0u64;
+        out_stream.Seek(0, STREAM_SEEK_SET, Some(&mut new_pos))?;
+        let mut read = 0u32;
+        let _ = out_stream.Read(out.as_mut_ptr() as *mut _, len as u32, Some(&mut read));
+        out.truncate(read as usize);
+        Ok(out)
+    }
+}
+
+/// Read an image from the Windows clipboard (`PNG`, copied image file via `CF_HDROP`, or `CF_DIB`).
+pub fn read_cover_art_from_clipboard(hwnd: HWND) -> Option<CoverArt> {
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return None;
+        }
+        let result = read_clipboard_image_inner();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+unsafe fn read_clipboard_image_inner() -> Option<CoverArt> {
+    // 1. Registered "PNG" clipboard format (used by browsers, Snipping Tool, Paint)
+    let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+    if png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok() {
+        if let Ok(handle) = GetClipboardData(png_fmt) {
+            let hg = HGLOBAL(handle.0);
+            let sz = GlobalSize(hg);
+            if sz > 0 && sz <= core_meta::model::MAX_COVER_ART_BYTES {
+                let ptr = GlobalLock(hg) as *const u8;
+                if !ptr.is_null() {
+                    let bytes = std::slice::from_raw_parts(ptr, sz).to_vec();
+                    let _ = GlobalUnlock(hg);
+                    return Some(CoverArt::from_bytes(bytes, Some("image/png")));
+                }
+            }
+        }
+    }
+
+    // 2. Copied image file (CF_HDROP)
+    if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
+        if let Ok(handle) = GetClipboardData(CF_HDROP.0 as u32) {
+            let hdrop = HDROP(handle.0);
+            let count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
+            if count >= 1 {
+                let mut buf = vec![0u16; MAX_PATH as usize * 4];
+                let len = DragQueryFileW(hdrop, 0, Some(&mut buf)) as usize;
+                if len > 0 {
+                    let p = String::from_utf16_lossy(&buf[..len]);
+                    if let Ok(bytes) = std::fs::read(&p) {
+                        if core_meta::model::detect_image_mime(&bytes).is_some()
+                            && bytes.len() <= core_meta::model::MAX_COVER_ART_BYTES
+                        {
+                            return Some(CoverArt::from_bytes(bytes, None));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Standard CF_DIB — wrap with 14-byte BITMAPFILEHEADER so WIC decodes cleanly
+    if IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok() {
+        if let Ok(handle) = GetClipboardData(CF_DIB.0 as u32) {
+            let hg = HGLOBAL(handle.0);
+            let sz = GlobalSize(hg);
+            if sz >= std::mem::size_of::<BITMAPINFOHEADER>()
+                && sz <= core_meta::model::MAX_COVER_ART_BYTES
+            {
+                let ptr = GlobalLock(hg) as *const u8;
+                if !ptr.is_null() {
+                    let dib = std::slice::from_raw_parts(ptr, sz);
+                    let bih = &*(ptr as *const BITMAPINFOHEADER);
+                    let palette_bytes = if bih.biBitCount <= 8 {
+                        let colors = if bih.biClrUsed > 0 {
+                            bih.biClrUsed
+                        } else {
+                            1u32 << bih.biBitCount
+                        };
+                        colors * 4
+                    } else if bih.biCompression == 3 {
+                        12
+                    } else {
+                        0
+                    };
+                    let pixel_offset = 14 + bih.biSize + palette_bytes;
+                    let total_size = 14 + sz as u32;
+                    let mut bmp = Vec::with_capacity(14 + sz);
+                    bmp.extend_from_slice(b"BM");
+                    bmp.extend_from_slice(&total_size.to_le_bytes());
+                    bmp.extend_from_slice(&0u32.to_le_bytes());
+                    bmp.extend_from_slice(&pixel_offset.to_le_bytes());
+                    bmp.extend_from_slice(dib);
+                    let _ = GlobalUnlock(hg);
+
+                    // Convert BMP to compact JPEG via WIC
+                    if let Ok(jpeg) = encode_resized_jpeg_wic(&bmp, 2048, 92) {
+                        return Some(CoverArt::from_bytes(jpeg, Some("image/jpeg")));
+                    }
+                    return Some(CoverArt::from_bytes(bmp, Some("image/bmp")));
+                }
+            }
+        }
+    }
+
+    None
+}
+
 /// Invoke `DllRegisterServer` or `DllUnregisterServer` in the sibling `tagshell_ext.dll`.
 pub fn invoke_shell_ext_registration(register: bool) -> std::result::Result<(), String> {
     let exe_dir = std::env::current_exe()
@@ -497,3 +721,6 @@ pub fn invoke_shell_ext_registration(register: bool) -> std::result::Result<(), 
         }
     }
 }
+
+#[allow(dead_code)]
+fn _keep_interface_trait<T: Interface>() {}

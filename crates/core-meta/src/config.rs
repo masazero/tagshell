@@ -1,5 +1,5 @@
 use crate::error::{MetaError, Result};
-use crate::model::WriteOptions;
+use crate::model::{Id3v2WriteVersion, WavInfoEncoding, WriteOptions};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -12,6 +12,16 @@ pub enum ThemeMode {
     Dark,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HoverPopupMode {
+    Off,
+    #[default]
+    Always,
+    HoldShift,
+    HoldAlt,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -21,40 +31,75 @@ pub struct AppConfig {
     /// Keep ID3v1 synced with ID3v2 on MP3 files when ID3v1 already exists.
     pub sync_id3v1: bool,
 
+    /// Target ID3v2 version & text encoding for MP3 writes (v2.3 UTF-16 recommended for compatibility).
+    pub id3v2_version: Id3v2WriteVersion,
+
+    /// Text encoding for WAV RIFF INFO chunks.
+    pub wav_info_encoding: WavInfoEncoding,
+
     /// UI color theme preference (System follows Windows 11 dark/light mode).
     pub theme: ThemeMode,
 
     /// Show "TagShell でタグを編集" in Windows 11 context menu.
     pub enable_context_menu: bool,
 
+    /// Enable enhanced Explorer text tooltip (`IQueryInfo` InfoTip handler).
+    pub enable_infotip: bool,
+
+    /// Rich cover-art + tag hover popup mode (runs out-of-process in lightweight daemon).
+    pub hover_popup_mode: HoverPopupMode,
+
+    /// Hover dwell delay in milliseconds before showing the cover-art popup.
+    pub hover_delay_ms: u32,
+
+    /// Auto-resize and optimize cover art when pasting or importing images.
+    pub auto_resize_cover_art: bool,
+
+    /// Maximum cover art width/height in pixels when auto-resize is enabled.
+    pub cover_art_max_edge: u32,
+
+    /// JPEG quality (50-100) when optimizing cover art.
+    pub cover_art_jpeg_quality: u8,
+
     /// Extensions where the TagShell property sheet tab is registered.
     pub prop_sheet_extensions: Vec<String>,
 
-    /// Extensions where the TagShell Property Handler (Explorer columns / InfoTip) is registered.
-    /// Defaults to formats where Windows 11 built-in support is weak or missing to prevent handler conflicts.
+    /// Extensions where the TagShell `IQueryInfo` rich text tooltip is registered.
+    pub infotip_extensions: Vec<String>,
+
+    /// Extensions where the TagShell Property Handler (Explorer columns / Details pane) is registered.
     pub prop_handler_extensions: Vec<String>,
 
     /// Extensions where the TagShell Thumbnail Provider (cover art thumbnails) is registered.
-    /// Defaults to formats where Windows 11 built-in thumbnailing is weak or missing.
     pub thumbnail_extensions: Vec<String>,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
+        let all: Vec<String> = vec![
+            "mp3", "flac", "m4a", "m4b", "wav", "ogg", "oga", "opus", "ape", "wma", "mp4", "m4v",
+            "mkv", "mka", "webm", "avi",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
         Self {
             preserve_timestamps: true,
             sync_id3v1: true,
+            id3v2_version: Id3v2WriteVersion::V23Utf16,
+            wav_info_encoding: WavInfoEncoding::Utf8,
             theme: ThemeMode::System,
             enable_context_menu: true,
-            prop_sheet_extensions: vec![
-                "mp3", "flac", "m4a", "m4b", "wav", "ogg", "oga", "opus", "ape", "wma", "mp4",
-                "m4v", "mkv", "mka", "webm", "avi",
-            ]
-            .into_iter()
-            .map(String::from)
-            .collect(),
+            enable_infotip: true,
+            hover_popup_mode: HoverPopupMode::Always,
+            hover_delay_ms: 420,
+            auto_resize_cover_art: true,
+            cover_art_max_edge: 1000,
+            cover_art_jpeg_quality: 90,
+            prop_sheet_extensions: all.clone(),
+            infotip_extensions: all,
             // Conservative defaults for Property Handler & Thumbnails: avoid colliding with Windows inbox handlers.
-            // Users can freely toggle MP3/FLAC/M4A/MP4/WAV/WMA/AVI in TagShell Settings.
             prop_handler_extensions: vec!["ogg", "oga", "opus", "ape", "mkv", "mka", "webm"]
                 .into_iter()
                 .map(String::from)
@@ -108,6 +153,8 @@ impl AppConfig {
         WriteOptions {
             preserve_timestamps: self.preserve_timestamps,
             sync_id3v1: self.sync_id3v1,
+            id3v2_version: self.id3v2_version,
+            wav_info_encoding: self.wav_info_encoding,
         }
     }
 }
