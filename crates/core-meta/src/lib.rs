@@ -6,6 +6,7 @@ pub mod filename_ops;
 pub mod model;
 pub mod mojibake;
 pub mod timestamp;
+pub mod updater;
 pub mod video;
 pub mod wma;
 
@@ -22,6 +23,9 @@ pub use model::{
     TagFields, TagKind, TagPatch, TagVersionDetail, VideoProperties, WavInfoEncoding, WriteOptions,
 };
 pub use mojibake::{repair_shift_jis_mojibake, repair_tag_fields};
+pub use updater::{
+    is_newer_version, is_trusted_github_url, parse_github_release_json, parse_semver, ReleaseInfo,
+};
 
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -350,5 +354,47 @@ mod tests {
         let size = avi.len() as u64;
         let meta = read_metadata_from_reader(std::io::Cursor::new(avi), MediaFormat::Avi, size).unwrap();
         assert_eq!(meta.video.unwrap().width, 1920);
+    }
+
+    #[test]
+    fn updater_semver_and_release_json_parsing() {
+        assert!(is_newer_version("0.2.0", "v0.3.0"));
+        assert!(is_newer_version("0.2.0", "v0.10.0"));
+        assert!(!is_newer_version("0.3.0", "v0.3.0"));
+        assert!(!is_newer_version("0.3.0", "v0.2.9"));
+
+        assert!(is_trusted_github_url("https://github.com/masazero/tagshell/releases/download/v0.3.0/TagShell-Setup-v0.3.0-x64.exe"));
+        assert!(!is_trusted_github_url("http://github.com/foo"));
+        assert!(!is_trusted_github_url("https://evil.example.com/setup.exe"));
+
+        let sample = r#"{
+            "tag_name": "v0.3.0",
+            "name": "TagShell v0.3.0",
+            "html_url": "https://github.com/masazero/tagshell/releases/tag/v0.3.0",
+            "body": "Added built-in auto-updater",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "TagShell-x64.zip",
+                    "browser_download_url": "https://github.com/masazero/tagshell/releases/download/v0.3.0/TagShell-x64.zip"
+                },
+                {
+                    "name": "TagShell-Setup-v0.3.0-x64.exe",
+                    "browser_download_url": "https://github.com/masazero/tagshell/releases/download/v0.3.0/TagShell-Setup-v0.3.0-x64.exe"
+                },
+                {
+                    "name": "TagShell-arm64.zip",
+                    "browser_download_url": "https://github.com/masazero/tagshell/releases/download/v0.3.0/TagShell-arm64.zip"
+                }
+            ]
+        }"#;
+
+        let x64 = parse_github_release_json(sample, "x64").unwrap();
+        assert_eq!(x64.tag_name, "v0.3.0");
+        assert_eq!(x64.installer_name.as_deref(), Some("TagShell-Setup-v0.3.0-x64.exe"));
+
+        let arm64 = parse_github_release_json(sample, "arm64").unwrap();
+        assert_eq!(arm64.installer_name.as_deref(), Some("TagShell-arm64.zip"));
     }
 }

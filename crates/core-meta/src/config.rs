@@ -61,6 +61,12 @@ pub struct AppConfig {
     /// JPEG quality (50-100) when optimizing cover art.
     pub cover_art_jpeg_quality: u8,
 
+    /// Automatically check GitHub Releases for newer versions (at most once every 24 hours).
+    pub check_updates_on_startup: bool,
+
+    /// Unix timestamp (seconds) of the last automatic update check.
+    pub last_update_check_epoch: u64,
+
     /// Extensions where the TagShell property sheet tab is registered.
     pub prop_sheet_extensions: Vec<String>,
 
@@ -97,6 +103,8 @@ impl Default for AppConfig {
             auto_resize_cover_art: true,
             cover_art_max_edge: 1000,
             cover_art_jpeg_quality: 90,
+            check_updates_on_startup: true,
+            last_update_check_epoch: 0,
             prop_sheet_extensions: all.clone(),
             infotip_extensions: all,
             // Conservative defaults for Property Handler & Thumbnails: avoid colliding with Windows inbox handlers.

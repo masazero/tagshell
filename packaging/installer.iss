@@ -1,6 +1,6 @@
-; TagShell Inno Setup Installer Script (Windows 11 x64) — v0.2.0
+; TagShell Inno Setup Installer Script (Windows 11 x64) — v0.3.0
 #define MyAppName "TagShell"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "TagShell"
 #define MyAppURL "https://github.com/masazero/tagshell"
 #define MyAppExeName "tagshell.exe"
@@ -41,6 +41,7 @@ Source: "uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\TagShell 設定"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--settings"
 Name: "{group}\TagShell ホバープレビューを起動"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--hover-daemon"
+Name: "{group}\TagShell アップデートを確認"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--check-update"
 Name: "{group}\TagShell をアンインストール"; Filename: "{uninstallexe}"
 
 [Run]

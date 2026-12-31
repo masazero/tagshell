@@ -54,6 +54,8 @@ const IDC_BTN_ENABLE_ALL: i32 = 3016;
 const IDC_BTN_APPLY: i32 = 3017;
 const IDC_BTN_UNREGISTER: i32 = 3018;
 const IDC_BTN_CLOSE: i32 = 3019;
+const IDC_CHK_AUTO_UPDATE: i32 = 3020;
+const IDC_BTN_CHECK_UPDATE: i32 = 3021;
 
 struct SettingsState {
     theme: UiTheme,
@@ -161,7 +163,10 @@ pub fn run_settings() {
         };
         let _ = RegisterClassExW(&wc);
 
-        let title = to_wide("TagShell v0.2 — 設定＆シェル拡張管理 (Windows 11)");
+        let title = to_wide(&format!(
+            "TagShell v{} — 設定＆シェル拡張管理 (Windows 11)",
+            env!("CARGO_PKG_VERSION")
+        ));
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -171,7 +176,7 @@ pub fn run_settings() {
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             660,
-            680,
+            720,
             HWND::default(),
             HMENU::default(),
             hinstance(),
@@ -188,7 +193,7 @@ pub fn run_settings() {
             left: 0,
             top: 0,
             right: dpi_scale(640, dpi),
-            bottom: dpi_scale(650, dpi),
+            bottom: dpi_scale(688, dpi),
         };
         let _ = AdjustWindowRectExForDpi(&mut rect, style, false, WINDOW_EX_STYLE(0), dpi);
         let _ = SetWindowPos(
@@ -473,9 +478,37 @@ unsafe fn build_settings_controls(hwnd: HWND, st: &SettingsState, cfg: &AppConfi
 
     create_button(hwnd, IDC_BTN_RESET_SAFE, "安全デフォルトに戻す", x, y, s(156), s(26), false, st.font);
     create_button(hwnd, IDC_BTN_ENABLE_ALL, "全対応形式で有効化", x + s(166), y, s(156), s(26), false, st.font);
+    y += s(36);
 
-    // Bottom footer (y = 602, client height = 650 -> generous padding)
-    let fy = s(602);
+    // Update section
+    create_checkbox(
+        hwnd,
+        IDC_CHK_AUTO_UPDATE,
+        &format!(
+            "起動時に最新版を自動確認する（1日1回・現在 v{}）",
+            env!("CARGO_PKG_VERSION")
+        ),
+        x,
+        y + s(2),
+        s(398),
+        s(22),
+        cfg.check_updates_on_startup,
+        st.font,
+    );
+    create_button(
+        hwnd,
+        IDC_BTN_CHECK_UPDATE,
+        "今すぐアップデートを確認",
+        x + s(406),
+        y - s(1),
+        s(198),
+        s(26),
+        false,
+        st.font,
+    );
+
+    // Bottom footer (y = 640, client height = 688 -> generous padding)
+    let fy = s(640);
     create_button(hwnd, IDC_BTN_UNREGISTER, "シェル拡張を解除", x, fy, s(140), s(32), false, st.font);
     create_button(hwnd, IDC_BTN_APPLY, "保存してシェル拡張へ反映", x + s(294), fy, s(206), s(32), true, st.font);
     create_button(hwnd, IDC_BTN_CLOSE, "閉じる", x + s(508), fy, s(96), s(32), false, st.font);
@@ -521,6 +554,7 @@ unsafe fn save_and_apply_settings(hwnd: HWND) {
     cfg.hover_popup_mode = hover_popup_mode;
     cfg.auto_resize_cover_art = is_checked(hwnd, IDC_CHK_ART_OPT);
     cfg.cover_art_max_edge = max_edge;
+    cfg.check_updates_on_startup = is_checked(hwnd, IDC_CHK_AUTO_UPDATE);
     cfg.prop_sheet_extensions = sheet_exts.clone();
     cfg.infotip_extensions = sheet_exts;
     cfg.prop_handler_extensions = parse_ext_list(&get_ctrl_text(hwnd, IDC_EDT_PROP_EXTS));
@@ -574,6 +608,11 @@ unsafe extern "system" fn settings_wnd_proc(
                         let msg = to_wide("ジャケット付きホバープレビュー常駐を起動しました（タスクトレイから管理できます）。");
                         let cap = to_wide("TagShell");
                         MessageBoxW(hwnd, PCWSTR(msg.as_ptr()), PCWSTR(cap.as_ptr()), MB_OK | MB_ICONINFORMATION);
+                    }
+                }
+                IDC_BTN_CHECK_UPDATE => {
+                    if crate::updater_ui::check_for_updates_interactive(hwnd, false) {
+                        let _ = DestroyWindow(hwnd);
                     }
                 }
                 IDC_BTN_RESET_SAFE => {
