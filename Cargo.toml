@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-meta",
+    "crates/shell-ext",
+    "crates/editor-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+core-meta = { path = "crates/core-meta" }
+lofty = "0.22"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+thiserror = "2"
+windows = "0.58"
+windows-core = "0.58"
+windows-implement = "0.58"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
