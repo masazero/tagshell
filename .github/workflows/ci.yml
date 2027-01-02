@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -127,16 +128,72 @@ jobs:
           path: packaging/out/*
 
   release:
-    name: Create GitHub Release
+    name: Sign & Create GitHub Release
     needs: [ test-linux, build-windows ]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+
+      - name: Stage Windows installer for SignPath
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path sign-input | Out-Null
+          $installers = Get-ChildItem "release-artifacts/*.exe" -ErrorAction SilentlyContinue
+          if (-not $installers) { throw "No Windows installer .exe found in release-artifacts/" }
+          foreach ($f in $installers) {
+            Copy-Item $f.FullName "sign-input/" -Force
+          }
+          Get-ChildItem "sign-input/"
+
+      - name: Upload unsigned installer as workflow artifact
+        id: unsigned-installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: tagshell-windows-installers
+          path: sign-input/
+          retention-days: 14
+
+      - name: Sign Windows installer with SignPath Foundation
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'tagshell' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned-installers.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed-installers
+
+      - name: Replace installer with signed binary & verify signature
+        if: vars.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $zips = Get-ChildItem "signed-installers" -Recurse -Filter "*.zip" -ErrorAction SilentlyContinue
+          foreach ($z in $zips) {
+            Expand-Archive -Path $z.FullName -DestinationPath "signed-installers/extracted" -Force
+          }
+          $signedFiles = Get-ChildItem "signed-installers" -Recurse -File | Where-Object { $_.Extension -in '.exe', '.msi' }
+          if (-not $signedFiles) {
+            throw "No signed .exe or .msi files found in signed-installers/"
+          }
+          foreach ($f in $signedFiles) {
+            $sig = Get-AuthenticodeSignature -FilePath $f.FullName
+            if (-not $sig.SignerCertificate) {
+              throw "Expected signed file but found no SignerCertificate on $($f.Name) (Status: $($sig.Status))"
+            }
+            Write-Host "Verified signature on $($f.Name): $($sig.SignerCertificate.Subject) [$($sig.Status)]"
+            Copy-Item $f.FullName "release-artifacts/$($f.Name)" -Force
+          }
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
           files: release-artifacts/*
           generate_release_notes: true
+          body: ${{ vars.SIGNPATH_ENABLED == 'true' && 'Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).' || '' }}

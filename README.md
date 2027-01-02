@@ -60,3 +60,22 @@
 - **ポータブル版**: `TagShell-x64.zip`（または `TagShell-arm64.zip`）を展開し、PowerShell で `.\install.ps1` を実行
 
 アンインストールは「アプリと機能」または `.\uninstall.ps1` で綺麗に解除できます。
+
+---
+
+## コード署名ポリシー・セキュリティ（Code Signing Policy）
+
+- 配布バイナリはすべて本公開リポジトリのソースコードから GitHub Actions（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）で自動ビルドされています。
+- ビルド透明性・署名範囲・プライバシー方針の詳細は **[Code Signing Policy (`CODE_SIGNING_POLICY.md`)](CODE_SIGNING_POLICY.md)** をご覧ください。
+- **License**: [MIT License](LICENSE)
+
+---
+
+## English Overview
+
+**TagShell** is a free, open-source (MIT) native Windows 11 media tag editor and Explorer shell extension written in Rust + Pure Win32 (a modern spiritual successor to `mp3infp`).
+
+- **Key Features**: Native Explorer property sheet tab (`IShellPropSheetExt`), Windows 11 context menu (`IExplorerCommand`), enhanced tooltips & hover artwork popup, full metadata read/edit for MP3 (ID3v2.3/v2.4/ID3v1/APEv2), FLAC, M4A/MP4, WAV, Ogg Vorbis/Opus, APE, WMA/ASF, plus MKV/WebM/AVI inspection, Shift_JIS mojibake rescue, filename-to-tag conversion, and timestamp preservation.
+- **Download**: Get the latest Windows 11 x64 installer or portable ZIP on [GitHub Releases](https://github.com/masazero/tagshell/releases).
+- **Code Signing Policy & Privacy**: See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). TagShell collects zero telemetry and performs all tag operations strictly locally.
+
